@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Select,
@@ -12,10 +13,18 @@ import {
   useInvoicesByCustomer,
   usePaymentsByCustomer,
 } from "@/hooks/useQueries";
-import { BookOpen, CheckCircle, Clock, TrendingUp } from "lucide-react";
+import { printPDF } from "@/utils/printPDF";
+import {
+  BookOpen,
+  CheckCircle,
+  Clock,
+  Printer,
+  TrendingUp,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 const fmt = (n: number) => `₹${n.toFixed(2)}`;
+const fmtHtml = (n: number) => `&#8377;${n.toFixed(2)}`;
 
 export default function Statements() {
   const { data: customers = [] } = useCustomers();
@@ -28,6 +37,9 @@ export default function Statements() {
     usePaymentsByCustomer(customerId);
 
   const loading = invLoading || payLoading;
+
+  const customerName =
+    customers.find((c) => c.id.toString() === selectedId)?.name ?? "";
 
   const summary = useMemo(() => {
     const totalBilled = invoices.reduce(
@@ -76,13 +88,110 @@ export default function Statements() {
     });
   }, [invoices, payments]);
 
+  const handlePrintStatement = () => {
+    const now = new Date().toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
+    });
+
+    const txRows = transactions
+      .map(
+        (tx) => `
+      <tr>
+        <td>${tx.date}</td>
+        <td>${tx.description}</td>
+        <td class="right ${tx.debit > 0 ? "debit" : ""}">${tx.debit > 0 ? fmtHtml(tx.debit) : "&mdash;"}</td>
+        <td class="right ${tx.credit > 0 ? "credit" : ""}">${tx.credit > 0 ? fmtHtml(tx.credit) : "&mdash;"}</td>
+        <td class="right ${tx.balance > 0 ? "balance-due" : "balance-credit"}">${fmtHtml(Math.abs(tx.balance))}${tx.balance < 0 ? " (Cr)" : ""}</td>
+      </tr>`,
+      )
+      .join("");
+
+    const html = `
+      <div class="header">
+        <div class="brand">
+          <h1>Ganesh Supplier</h1>
+          <p>Vegetable Supply Business</p>
+        </div>
+        <div class="doc-title">
+          <h2>Customer Statement</h2>
+          <p>Generated: ${now}</p>
+        </div>
+      </div>
+      <div class="meta-section">
+        <div class="meta-block">
+          <p><strong>Customer:</strong> ${customerName}</p>
+        </div>
+      </div>
+
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>Total Billed</th>
+            <th>Total Paid</th>
+            <th>Outstanding Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${fmtHtml(summary.totalBilled)}</td>
+            <td class="credit">${fmtHtml(summary.totalPaid)}</td>
+            <td class="${summary.balance > 0 ? "balance-due" : "balance-credit"}">
+              ${fmtHtml(Math.abs(summary.balance))}${summary.balance < 0 ? " (Credit)" : ""}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th class="right">Debit</th>
+            <th class="right">Credit</th>
+            <th class="right">Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${txRows.length > 0 ? txRows : `<tr><td colspan="5" style="text-align:center;padding:20px;color:#888">No transactions found.</td></tr>`}
+          <tr class="total-row">
+            <td colspan="2"><strong>Closing Balance</strong></td>
+            <td class="right"><strong>${fmtHtml(summary.totalBilled)}</strong></td>
+            <td class="right credit"><strong>${fmtHtml(summary.totalPaid)}</strong></td>
+            <td class="right ${summary.balance > 0 ? "balance-due" : "balance-credit"}"><strong>${fmtHtml(Math.abs(summary.balance))}${summary.balance < 0 ? " (Cr)" : ""}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="footer">
+        <p>Statement generated on ${now} &mdash; Ganesh Supplier</p>
+      </div>`;
+
+    printPDF(html, `Statement - ${customerName}`);
+  };
+
   return (
     <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Customer Statements</h1>
-        <p className="text-muted-foreground text-sm mt-0.5">
-          View complete transaction history per customer
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Customer Statements</h1>
+          <p className="text-muted-foreground text-sm mt-0.5">
+            View complete transaction history per customer
+          </p>
+        </div>
+        {selectedId && !loading && (
+          <Button
+            variant="outline"
+            onClick={handlePrintStatement}
+            className="gap-2"
+            data-ocid="statements.print.button"
+          >
+            <Printer size={15} />
+            Print / Download PDF
+          </Button>
+        )}
       </div>
 
       <div className="max-w-xs">

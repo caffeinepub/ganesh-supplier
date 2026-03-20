@@ -53,11 +53,13 @@ export interface Product {
     id: EntityId;
     name: Name;
     unit: Unit;
+    price: Amount;
 }
 export type Note = string;
 export interface backendInterface {
     addCustomer(name: Name, phone: Phone, address: Address): Promise<EntityId>;
-    addProduct(name: Name, unit: Unit): Promise<EntityId>;
+    addProduct(name: Name, unit: Unit, price: Amount): Promise<EntityId>;
+    bulkUpsertProducts(items: Array<[Name, Unit, Amount]>): Promise<void>;
     createInvoice(customerId: EntityId, date: Date_, items: Array<InvoiceItem>): Promise<EntityId>;
     deleteCustomer(id: EntityId): Promise<void>;
     deleteProduct(id: EntityId): Promise<void>;
@@ -74,5 +76,5 @@ export interface backendInterface {
     setPrice(productId: EntityId, date: Date_, pricePerUnit: Amount): Promise<EntityId>;
     updateCustomer(id: EntityId, name: Name, phone: Phone, address: Address): Promise<void>;
     updateInvoiceStatus(id: EntityId, status: Status): Promise<void>;
-    updateProduct(id: EntityId, name: Name, unit: Unit): Promise<void>;
+    updateProduct(id: EntityId, name: Name, unit: Unit, price: Amount): Promise<void>;
 }

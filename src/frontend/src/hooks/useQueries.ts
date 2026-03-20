@@ -21,13 +21,16 @@ export function useCustomers() {
   });
 }
 
+export type ProductWithPrice = Product & { price: number };
+
 export function useProducts() {
   const { actor, isFetching } = useActor();
-  return useQuery<Product[]>({
+  return useQuery<ProductWithPrice[]>({
     queryKey: ["products"],
     queryFn: async () => {
       if (!actor) return [];
-      return actor.listProducts();
+      const items = await actor.listProducts();
+      return items.map((p: any) => ({ ...p, price: p.price ?? 0 }));
     },
     enabled: !!actor && !isFetching,
   });
@@ -130,8 +133,8 @@ export function useAddProduct() {
   const { actor } = useActor();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { name: string; unit: string }) =>
-      actor!.addProduct(vars.name, vars.unit),
+    mutationFn: (vars: { name: string; unit: string; price: number }) =>
+      actor!.addProduct(vars.name, vars.unit, vars.price),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["products"] }),
   });
 }
@@ -140,8 +143,12 @@ export function useUpdateProduct() {
   const { actor } = useActor();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: bigint; name: string; unit: string }) =>
-      actor!.updateProduct(vars.id, vars.name, vars.unit),
+    mutationFn: (vars: {
+      id: bigint;
+      name: string;
+      unit: string;
+      price: number;
+    }) => actor!.updateProduct(vars.id, vars.name, vars.unit, vars.price),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["products"] }),
   });
 }
@@ -151,6 +158,16 @@ export function useDeleteProduct() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: bigint) => actor!.deleteProduct(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["products"] }),
+  });
+}
+
+export function useBulkUpsertProducts() {
+  const { actor } = useActor();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: [string, string, number][]) =>
+      actor!.bulkUpsertProducts(items),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["products"] }),
   });
 }

@@ -1,4 +1,3 @@
-import type { Product } from "@/backend";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,38 +9,65 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { ProductWithPrice } from "@/hooks/useQueries";
 import {
   useAddProduct,
+  useBulkUpsertProducts,
   useDeleteProduct,
   useProducts,
   useUpdateProduct,
 } from "@/hooks/useQueries";
-import { Package, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+  Download,
+  FileDown,
+  Package,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
-type ProductForm = { name: string; unit: string };
-const empty: ProductForm = { name: "", unit: "kg" };
+type ProductForm = { name: string; unit: string; price: number };
+const empty: ProductForm = { name: "", unit: "Kgs", price: 0 };
+
+const UNIT_OPTIONS = ["Kgs", "Each", "Box", "Dozen", "Litre", "Piece"];
+
+function downloadCSV(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function Products() {
   const { data: products = [], isLoading } = useProducts();
   const addMut = useAddProduct();
   const updateMut = useUpdateProduct();
   const deleteMut = useDeleteProduct();
+  const bulkMut = useBulkUpsertProducts();
 
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Product | null>(null);
+  const [editing, setEditing] = useState<ProductWithPrice | null>(null);
   const [form, setForm] = useState<ProductForm>(empty);
-  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProductWithPrice | null>(
+    null,
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const openAdd = () => {
     setEditing(null);
     setForm(empty);
     setOpen(true);
   };
-  const openEdit = (p: Product) => {
+
+  const openEdit = (p: ProductWithPrice) => {
     setEditing(p);
-    setForm({ name: p.name, unit: p.unit });
+    setForm({ name: p.name, unit: p.unit, price: p.price });
     setOpen(true);
   };
 
@@ -75,22 +101,111 @@ export default function Products() {
     }
   };
 
+  const handleDownloadTemplate = () => {
+    const csv = "Product Name,Product Unit,Product Price\nTomato,Kgs,25.00";
+    downloadCSV("products_template.csv", csv);
+    toast.success("Template downloaded");
+  };
+
+  const handleDownloadProducts = () => {
+    if (products.length === 0) {
+      toast.error("No products to download");
+      return;
+    }
+    const rows = products.map(
+      (p) => `${p.name},${p.unit},${p.price.toFixed(2)}`,
+    );
+    const csv = ["Product Name,Product Unit,Product Price", ...rows].join("\n");
+    downloadCSV("products.csv", csv);
+    toast.success(`Downloaded ${products.length} products`);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      const text = await file.text();
+      const cleaned = text.replace(/^\uFEFF/, "");
+      const lines = cleaned.split(/\r?\n/).filter((l) => l.trim());
+      const dataLines = lines.slice(1);
+      const items: [string, string, number][] = dataLines
+        .map((line) => {
+          const parts = line.split(",");
+          const name = parts[0]?.trim() ?? "";
+          const unit = parts[1]?.trim() ?? "Kgs";
+          const price = Number.parseFloat(parts[2]?.trim() ?? "0") || 0;
+          return [name, unit, price] as [string, string, number];
+        })
+        .filter(([name]) => name.length > 0);
+
+      if (items.length === 0) {
+        toast.error("No valid rows found in CSV");
+        return;
+      }
+
+      await bulkMut.mutateAsync(items);
+      toast.success(`${items.length} product(s) uploaded successfully`);
+    } catch {
+      toast.error("Failed to parse or upload CSV");
+    }
+  };
+
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Products</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
             Manage your product catalog
           </p>
         </div>
-        <Button
-          onClick={openAdd}
-          data-ocid="products.add_button"
-          className="gap-2"
-        >
-          <Plus size={16} /> Add Product
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadTemplate}
+            data-ocid="products.template_download.button"
+            className="gap-1.5"
+          >
+            <FileDown size={14} /> Template
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadProducts}
+            data-ocid="products.download_button"
+            className="gap-1.5"
+          >
+            <Download size={14} /> Download
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={bulkMut.isPending}
+            data-ocid="products.upload_button"
+            className="gap-1.5"
+          >
+            <Upload size={14} />
+            {bulkMut.isPending ? "Uploading..." : "Upload CSV"}
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+          <Button
+            onClick={openAdd}
+            size="sm"
+            data-ocid="products.add_button"
+            className="gap-1.5"
+          >
+            <Plus size={14} /> Add Product
+          </Button>
+        </div>
       </div>
 
       <div className="bg-card rounded-xl shadow-card overflow-hidden">
@@ -107,7 +222,7 @@ export default function Products() {
               className="mx-auto text-muted-foreground/40 mb-3"
             />
             <p className="text-muted-foreground">
-              No products yet. Add your first product.
+              No products yet. Add your first product or upload a CSV.
             </p>
           </div>
         ) : (
@@ -121,7 +236,10 @@ export default function Products() {
                   Product Name
                 </th>
                 <th className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Unit
+                  Product Unit
+                </th>
+                <th className="text-right px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  Product Price
                 </th>
                 <th className="text-right px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Actions
@@ -141,6 +259,9 @@ export default function Products() {
                     <span className="bg-accent text-accent-foreground px-2 py-0.5 rounded text-xs font-medium">
                       {p.unit}
                     </span>
+                  </td>
+                  <td className="px-5 py-3 text-right font-medium">
+                    ₹{p.price.toFixed(2)}
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex items-center justify-end gap-2">
@@ -170,6 +291,7 @@ export default function Products() {
         )}
       </div>
 
+      {/* Add/Edit Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent data-ocid="products.dialog">
           <DialogHeader>
@@ -190,14 +312,37 @@ export default function Products() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Unit</Label>
+              <Label>Product Unit</Label>
               <Input
                 data-ocid="products.unit.input"
+                list="unit-options"
                 value={form.unit}
                 onChange={(e) =>
                   setForm((p) => ({ ...p, unit: e.target.value }))
                 }
-                placeholder="e.g. kg, box, dozen"
+                placeholder="Kgs / Each / Box..."
+              />
+              <datalist id="unit-options">
+                {UNIT_OPTIONS.map((u) => (
+                  <option key={u} value={u} />
+                ))}
+              </datalist>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Product Price (₹)</Label>
+              <Input
+                data-ocid="products.price.input"
+                type="number"
+                min={0}
+                step={0.01}
+                value={form.price}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    price: Number.parseFloat(e.target.value) || 0,
+                  }))
+                }
+                placeholder="0.00"
               />
             </div>
           </div>
@@ -224,6 +369,7 @@ export default function Products() {
         </DialogContent>
       </Dialog>
 
+      {/* Delete Confirm Dialog */}
       <Dialog
         open={!!deleteTarget}
         onOpenChange={(v) => !v && setDeleteTarget(null)}

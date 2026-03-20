@@ -16,9 +16,8 @@ actor {
   type Phone = Text;
   type Address = Text;
   type Unit = Text;
-  type Status = Text; // "pending" or "paid"
+  type Status = Text;
 
-  // Custom Types
   type Customer = {
     id : EntityId;
     name : Name;
@@ -26,10 +25,19 @@ actor {
     address : Address;
   };
 
+  // ---- Migration: old Product type (no price) kept for stable compatibility ----
+  type OldProduct = {
+    id : EntityId;
+    name : Name;
+    unit : Unit;
+  };
+
+  // New Product type with price
   type Product = {
     id : EntityId;
     name : Name;
     unit : Unit;
+    price : Amount;
   };
 
   type PriceEntry = {
@@ -64,7 +72,6 @@ actor {
     note : Note;
   };
 
-  // Modules with compare functions
   module Invoice {
     public func compare(inv1 : Invoice, inv2 : Invoice) : Order.Order {
       Int.compare(inv1.id, inv2.id);
@@ -77,14 +84,78 @@ actor {
     };
   };
 
-  // Data Stores using Map
+  // ---- Stable backup for non-product data ----
+  stable var stableCustomers : [(EntityId, Customer)] = [];
+  stable var stablePrices : [(EntityId, PriceEntry)] = [];
+  stable var stableInvoices : [(EntityId, Invoice)] = [];
+  stable var stablePayments : [(EntityId, Payment)] = [];
+  stable var stableNextId : Nat = 1;
+
+  // ---- Legacy stable vars (kept with OLD type for upgrade compatibility) ----
+  // IMPORTANT: stableProducts and products must keep OldProduct type so the
+  // Motoko upgrade checker does not reject the deployment.
+  stable var stableProducts : [(EntityId, OldProduct)] = [];
+  let products = Map.empty<EntityId, OldProduct>(); // legacy Map, read-only after migration
+
+  // ---- New stable vars for Product with price ----
+  stable var stableProductsV2 : [(EntityId, Product)] = [];
+  let productsV2 = Map.empty<EntityId, Product>();
+
+  // ---- Other in-memory Maps ----
   let customers = Map.empty<EntityId, Customer>();
-  let products = Map.empty<EntityId, Product>();
   let prices = Map.empty<EntityId, PriceEntry>();
   let invoices = Map.empty<EntityId, Invoice>();
   let payments = Map.empty<EntityId, Payment>();
 
-  var nextId = 1;
+  var nextId = stableNextId;
+
+  // ---- Restore on startup ----
+  do {
+    for ((k, v) in stableCustomers.vals()) { customers.add(k, v) };
+    for ((k, v) in stablePrices.vals()) { prices.add(k, v) };
+    for ((k, v) in stableInvoices.vals()) { invoices.add(k, v) };
+    for ((k, v) in stablePayments.vals()) { payments.add(k, v) };
+    nextId := stableNextId;
+
+    // Restore new products if already migrated
+    for ((k, v) in stableProductsV2.vals()) { productsV2.add(k, v) };
+
+    // If no V2 data yet, migrate from legacy sources (add price = 0.0)
+    if (productsV2.size() == 0) {
+      // Prefer stableProducts backup (set in previous preupgrade)
+      if (stableProducts.size() > 0) {
+        for ((k, v) in stableProducts.vals()) {
+          productsV2.add(k, { id = v.id; name = v.name; unit = v.unit; price = 0.0 });
+        };
+      } else {
+        // Fall back to the legacy stable Map
+        for ((k, v) in products.entries().toArray().vals()) {
+          productsV2.add(k, { id = v.id; name = v.name; unit = v.unit; price = 0.0 });
+        };
+      };
+    };
+  };
+
+  system func preupgrade() {
+    stableCustomers := customers.entries().toArray();
+    stablePrices := prices.entries().toArray();
+    stableInvoices := invoices.entries().toArray();
+    stablePayments := payments.entries().toArray();
+    stableNextId := nextId;
+    // Save new products
+    stableProductsV2 := productsV2.entries().toArray();
+    // Clear legacy
+    stableProducts := [];
+  };
+
+  system func postupgrade() {
+    stableCustomers := [];
+    stablePrices := [];
+    stableInvoices := [];
+    stablePayments := [];
+    stableProductsV2 := [];
+    stableProducts := [];
+  };
 
   func generateId() : EntityId {
     let id = nextId;
@@ -92,33 +163,17 @@ actor {
     id;
   };
 
-  // Customer CRUD
+  // ---- Customer CRUD ----
   public shared ({ caller }) func addCustomer(name : Name, phone : Phone, address : Address) : async EntityId {
     let id = generateId();
-    let customer : Customer = {
-      id;
-      name;
-      phone;
-      address;
-    };
-    customers.add(id, customer);
+    customers.add(id, { id; name; phone; address });
     id;
   };
 
   public shared ({ caller }) func updateCustomer(id : EntityId, name : Name, phone : Phone, address : Address) : async () {
     switch (customers.containsKey(id)) {
-      case (true) {
-        let updated : Customer = {
-          id;
-          name;
-          phone;
-          address;
-        };
-        customers.add(id, updated);
-      };
-      case (false) {
-        Runtime.trap("Customer not found");
-      };
+      case (true) { customers.add(id, { id; name; phone; address }) };
+      case (false) { Runtime.trap("Customer not found") };
     };
   };
 
@@ -130,90 +185,68 @@ actor {
     customers.values().toArray();
   };
 
-  // Product CRUD
-  public shared ({ caller }) func addProduct(name : Name, unit : Unit) : async EntityId {
+  // ---- Product CRUD (uses productsV2) ----
+  public shared ({ caller }) func addProduct(name : Name, unit : Unit, price : Amount) : async EntityId {
     let id = generateId();
-    let product : Product = {
-      id;
-      name;
-      unit;
-    };
-    products.add(id, product);
+    productsV2.add(id, { id; name; unit; price });
     id;
   };
 
-  public shared ({ caller }) func updateProduct(id : EntityId, name : Name, unit : Unit) : async () {
-    switch (products.containsKey(id)) {
-      case (true) {
-        let updated : Product = {
-          id;
-          name;
-          unit;
-        };
-        products.add(id, updated);
-      };
-      case (false) {
-        Runtime.trap("Product not found");
-      };
+  public shared ({ caller }) func updateProduct(id : EntityId, name : Name, unit : Unit, price : Amount) : async () {
+    switch (productsV2.containsKey(id)) {
+      case (true) { productsV2.add(id, { id; name; unit; price }) };
+      case (false) { Runtime.trap("Product not found") };
     };
   };
 
   public shared ({ caller }) func deleteProduct(id : EntityId) : async () {
-    products.remove(id);
+    productsV2.remove(id);
   };
 
   public query ({ caller }) func listProducts() : async [Product] {
-    products.values().toArray();
+    productsV2.values().toArray();
   };
 
-  // Daily Pricing
+  // Bulk upsert products by name (override existing, no duplicates)
+  public shared ({ caller }) func bulkUpsertProducts(items : [(Name, Unit, Amount)]) : async () {
+    for ((name, unit, price) in items.vals()) {
+      let existing = productsV2.values().find(func(p) { p.name == name });
+      switch (existing) {
+        case (?p) { productsV2.add(p.id, { id = p.id; name; unit; price }) };
+        case (null) {
+          let id = generateId();
+          productsV2.add(id, { id; name; unit; price });
+        };
+      };
+    };
+  };
+
+  // ---- Daily Pricing ----
   public shared ({ caller }) func setPrice(productId : EntityId, date : Date, pricePerUnit : Amount) : async EntityId {
     let id = generateId();
-    let priceEntry : PriceEntry = {
-      id;
-      productId;
-      date;
-      pricePerUnit;
-    };
-    prices.add(id, priceEntry);
+    prices.add(id, { id; productId; date; pricePerUnit });
     id;
   };
 
   public query ({ caller }) func getPrice(productId : EntityId, date : Date) : async ?PriceEntry {
-    prices.values().find(
-      func(entry) { entry.productId == productId and entry.date == date }
-    );
+    prices.values().find(func(entry) { entry.productId == productId and entry.date == date });
   };
 
   public query ({ caller }) func listPrices() : async [PriceEntry] {
     prices.values().toArray();
   };
 
-  // Invoice Management
+  // ---- Invoice Management ----
   public shared ({ caller }) func createInvoice(customerId : EntityId, date : Date, items : [InvoiceItem]) : async EntityId {
     let id = generateId();
-    let invoice : Invoice = {
-      id;
-      customerId;
-      date;
-      status = "pending";
-      items;
-    };
-    invoices.add(id, invoice);
+    invoices.add(id, { id; customerId; date; status = "pending"; items });
     id;
   };
 
   public shared ({ caller }) func updateInvoiceStatus(id : EntityId, status : Status) : async () {
     switch (invoices.get(id)) {
-      case (null) {
-        Runtime.trap("Invoice not found");
-      };
-      case (?inv) {
-        let updated : Invoice = {
-          inv with status;
-        };
-        invoices.add(id, updated);
-      };
+      case (null) { Runtime.trap("Invoice not found") };
+      case (?inv) { invoices.add(id, { inv with status }) };
     };
   };
 
@@ -226,30 +259,18 @@ actor {
   };
 
   public query ({ caller }) func listInvoicesByCustomer(customerId : EntityId) : async [Invoice] {
-    invoices.values().toArray().filter(
-      func(inv) { inv.customerId == customerId }
-    );
+    invoices.values().toArray().filter(func(inv) { inv.customerId == customerId });
   };
 
-  // Payment Management
+  // ---- Payment Management ----
   public shared ({ caller }) func recordPayment(customerId : EntityId, invoiceId : ?EntityId, amount : Amount, date : Date, note : Note) : async EntityId {
     let id = generateId();
-    let payment : Payment = {
-      id;
-      customerId;
-      invoiceId;
-      amount;
-      date;
-      note;
-    };
-    payments.add(id, payment);
+    payments.add(id, { id; customerId; invoiceId; amount; date; note });
     id;
   };
 
   public query ({ caller }) func listPaymentsByCustomer(customerId : EntityId) : async [Payment] {
-    payments.values().toArray().filter(
-      func(pmt) { pmt.customerId == customerId }
-    );
+    payments.values().toArray().filter(func(pmt) { pmt.customerId == customerId });
   };
 
   public query ({ caller }) func listAllPayments() : async [Payment] {

@@ -24,7 +24,8 @@ import {
   useProducts,
   useUpdateInvoiceStatus,
 } from "@/hooks/useQueries";
-import { FileText, Plus, Trash2 } from "lucide-react";
+import { printPDF } from "@/utils/printPDF";
+import { FileText, Plus, Printer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -136,11 +137,78 @@ export default function Invoices() {
 
   const getCustomerName = (id: bigint) =>
     customers.find((c) => c.id === id)?.name ?? `#${id}`;
-  const fmt = (n: number) => `₹${n.toFixed(2)}`;
   const statusColor = (s: string) => {
     if (s === "paid") return "bg-success/15 text-success border-success/30";
     if (s === "partial") return "bg-warning/15 text-warning border-warning/30";
     return "bg-orange-50 text-orange-600 border-orange-200";
+  };
+
+  const handlePrintInvoice = (inv: (typeof invoices)[0]) => {
+    const customerName = getCustomerName(inv.customerId);
+    const total = inv.items.reduce((s, i) => s + i.amount, 0);
+    const statusClass =
+      inv.status === "paid"
+        ? "status-paid"
+        : inv.status === "partial"
+          ? "status-partial"
+          : "status-pending";
+    const rowsHtml = inv.items
+      .map(
+        (item, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>${item.productName}</td>
+        <td class="right">${item.quantity}</td>
+        <td class="right">&#8377;${item.unitPrice.toFixed(2)}</td>
+        <td class="right">&#8377;${item.amount.toFixed(2)}</td>
+      </tr>`,
+      )
+      .join("");
+
+    const html = `
+      <div class="header">
+        <div class="brand">
+          <h1>Ganesh Supplier</h1>
+          <p>Vegetable Supply Business</p>
+        </div>
+        <div class="doc-title">
+          <h2>Invoice</h2>
+          <p>Invoice # ${inv.id.toString()}</p>
+          <p>Date: ${inv.date}</p>
+        </div>
+      </div>
+      <div class="meta-section">
+        <div class="meta-block">
+          <p><strong>Bill To:</strong></p>
+          <p>${customerName}</p>
+        </div>
+        <div class="meta-block" style="text-align:right">
+          <p>Status: <span class="status-badge ${statusClass}">${inv.status || "pending"}</span></p>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Product</th>
+            <th class="right">Qty</th>
+            <th class="right">Unit Price</th>
+            <th class="right">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="total-row">
+            <td colspan="4" class="right"><strong>Grand Total</strong></td>
+            <td class="right"><strong>&#8377;${total.toFixed(2)}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="footer">
+        <p>Thank you for your business!</p>
+        <p style="margin-top:6px">Ganesh Supplier &mdash; Vegetable Supply</p>
+      </div>`;
+    printPDF(html, `Invoice #${inv.id.toString()}`);
   };
 
   return (
@@ -219,7 +287,7 @@ export default function Invoices() {
                       {inv.date}
                     </td>
                     <td className="px-5 py-3 font-semibold">
-                      {fmt(inv.items.reduce((s, i) => s + i.amount, 0))}
+                      ₹{inv.items.reduce((s, i) => s + i.amount, 0).toFixed(2)}
                     </td>
                     <td className="px-5 py-3">
                       <span
@@ -229,17 +297,29 @@ export default function Invoices() {
                       </span>
                     </td>
                     <td className="px-5 py-3 text-right">
-                      {inv.status !== "paid" && (
+                      <div className="flex items-center justify-end gap-2">
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => markPaid(inv.id)}
-                          disabled={updateStatusMut.isPending}
-                          data-ocid={`invoices.mark_paid.${idx + 1}`}
+                          onClick={() => handlePrintInvoice(inv)}
+                          className="gap-1.5"
+                          data-ocid={`invoices.print.${idx + 1}`}
                         >
-                          Mark Paid
+                          <Printer size={13} />
+                          Print / PDF
                         </Button>
-                      )}
+                        {inv.status !== "paid" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => markPaid(inv.id)}
+                            disabled={updateStatusMut.isPending}
+                            data-ocid={`invoices.mark_paid.${idx + 1}`}
+                          >
+                            Mark Paid
+                          </Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
