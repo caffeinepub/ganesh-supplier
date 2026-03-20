@@ -27,9 +27,111 @@ import {
   useRecordPayment,
   useUpdatePayment,
 } from "@/hooks/useQueries";
-import { CreditCard, Pencil, PlusCircle, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+  ChevronDown,
+  CreditCard,
+  Pencil,
+  PlusCircle,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+
+function CustomerCombobox({
+  customers,
+  value,
+  onChange,
+  ocid,
+}: {
+  customers: { id: bigint; name: string }[];
+  value: string;
+  onChange: (customerId: string) => void;
+  ocid?: string;
+}) {
+  const selectedCustomer = customers.find((c) => c.id.toString() === value);
+  const [search, setSearch] = useState(selectedCustomer?.name ?? "");
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSearch(selectedCustomer?.name ?? "");
+    }
+  }, [isOpen, selectedCustomer?.name]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setIsOpen(false);
+        setSearch(selectedCustomer?.name ?? "");
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [isOpen, selectedCustomer?.name]);
+
+  const filtered = customers.filter((c) =>
+    c.name.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const handleSelect = (c: { id: bigint; name: string }) => {
+    onChange(c.id.toString());
+    setSearch(c.name);
+    setIsOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative" data-ocid={ocid}>
+      <div className="relative">
+        <input
+          type="text"
+          value={isOpen ? search : (selectedCustomer?.name ?? "")}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setIsOpen(true);
+          }}
+          onFocus={() => {
+            setSearch("");
+            setIsOpen(true);
+          }}
+          placeholder="Search customer..."
+          className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring pr-7"
+        />
+        <ChevronDown
+          size={14}
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+        />
+      </div>
+      {isOpen && (
+        <div className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto rounded-md border border-border bg-popover shadow-md">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-2 text-sm text-muted-foreground">
+              No customers found
+            </div>
+          ) : (
+            filtered.map((c) => (
+              <button
+                key={c.id.toString()}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelect(c);
+                }}
+                className={`w-full text-left px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground ${value === c.id.toString() ? "bg-accent/50 font-medium" : ""}`}
+              >
+                {c.name}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const today = () => new Date().toISOString().split("T")[0];
 
@@ -184,23 +286,14 @@ export default function Payments() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label>Customer *</Label>
-              <Select
+              <CustomerCombobox
+                customers={customers}
                 value={form.customerId}
-                onValueChange={(v) =>
+                onChange={(v) =>
                   setForm((p) => ({ ...p, customerId: v, invoiceId: "" }))
                 }
-              >
-                <SelectTrigger data-ocid="payments.customer.select">
-                  <SelectValue placeholder="Select customer" />
-                </SelectTrigger>
-                <SelectContent>
-                  {customers.map((c) => (
-                    <SelectItem key={c.id.toString()} value={c.id.toString()}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                ocid="payments.customer.select"
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -388,23 +481,13 @@ export default function Payments() {
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label>Customer</Label>
-              <Select
+              <CustomerCombobox
+                customers={customers}
                 value={editForm.customerId}
-                onValueChange={(v) =>
+                onChange={(v) =>
                   setEditForm((p) => ({ ...p, customerId: v, invoiceId: "" }))
                 }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select customer" />
-                </SelectTrigger>
-                <SelectContent>
-                  {customers.map((c) => (
-                    <SelectItem key={c.id.toString()} value={c.id.toString()}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Link to Invoice (Optional)</Label>

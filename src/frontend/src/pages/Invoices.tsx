@@ -691,12 +691,15 @@ export default function Invoices() {
 
       {/* Create Invoice Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl" data-ocid="invoices.dialog">
+        <DialogContent
+          className="w-full max-w-3xl mx-auto overflow-y-auto max-h-[90vh] sm:max-h-[85vh]"
+          data-ocid="invoices.dialog"
+        >
           <DialogHeader>
             <DialogTitle>New Invoice</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label>Customer *</Label>
                 <CustomerCombobox
@@ -730,84 +733,93 @@ export default function Invoices() {
                   <Plus size={14} className="mr-1" /> Add Row
                 </Button>
               </div>
-              <div className="border rounded-lg overflow-visible">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="bg-muted/30 border-b">
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
-                        Product
-                      </th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
-                        Qty
-                      </th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
-                        Unit Price
-                      </th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
-                        Amount
-                      </th>
-                      <th className="px-3 py-2" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lines.map((line, i) => (
-                      <tr
-                        key={line.key}
-                        className="border-b last:border-0"
-                        data-ocid={`invoices.line.item.${i + 1}`}
-                      >
-                        <td className="px-2 py-2" style={{ minWidth: "180px" }}>
-                          <ProductCombobox
-                            products={products}
-                            value={line.productId}
-                            onChange={(pid, pname, price) =>
-                              handleProductSelect(line.key, pid, pname, price)
-                            }
-                            lineKey={line.key}
-                            openKey={openLineKey}
-                            onOpenChange={setOpenLineKey}
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <Input
-                            className="h-8 text-xs w-20"
-                            type="number"
-                            value={line.quantity}
-                            onChange={(e) =>
-                              updateLine(line.key, "quantity", e.target.value)
-                            }
-                            placeholder="0"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <Input
-                            className="h-8 text-xs w-24"
-                            type="number"
-                            value={line.unitPrice}
-                            onChange={(e) =>
-                              updateLine(line.key, "unitPrice", e.target.value)
-                            }
-                            placeholder="0.00"
-                          />
-                        </td>
-                        <td className="px-3 py-2 font-medium text-xs">
-                          &#8377;{lineTotal(line).toFixed(2)}
-                        </td>
-                        <td className="px-2 py-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 w-7 p-0 text-muted-foreground"
-                            onClick={() => removeLine(line.key)}
-                          >
-                            <Trash2 size={12} />
-                          </Button>
-                        </td>
+              <div className="overflow-x-auto">
+                <div className="border rounded-lg overflow-visible">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-muted/30 border-b">
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
+                          Product
+                        </th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
+                          Qty
+                        </th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
+                          Unit Price
+                        </th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-muted-foreground">
+                          Amount
+                        </th>
+                        <th className="px-3 py-2" />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {lines.map((line, i) => (
+                        <tr
+                          key={line.key}
+                          className="border-b last:border-0"
+                          data-ocid={`invoices.line.item.${i + 1}`}
+                        >
+                          <td
+                            className="px-2 py-2"
+                            style={{ minWidth: "180px" }}
+                          >
+                            <ProductCombobox
+                              products={products}
+                              value={line.productId}
+                              onChange={(pid, pname, price) =>
+                                handleProductSelect(line.key, pid, pname, price)
+                              }
+                              lineKey={line.key}
+                              openKey={openLineKey}
+                              onOpenChange={setOpenLineKey}
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <Input
+                              className="h-8 text-xs w-20"
+                              type="number"
+                              value={line.quantity}
+                              onChange={(e) =>
+                                updateLine(line.key, "quantity", e.target.value)
+                              }
+                              placeholder="0"
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <Input
+                              className="h-8 text-xs w-24"
+                              type="number"
+                              value={line.unitPrice}
+                              onChange={(e) =>
+                                updateLine(
+                                  line.key,
+                                  "unitPrice",
+                                  e.target.value,
+                                )
+                              }
+                              placeholder="0.00"
+                            />
+                          </td>
+                          <td className="px-3 py-2 font-medium text-xs">
+                            &#8377;{lineTotal(line).toFixed(2)}
+                          </td>
+                          <td className="px-2 py-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0 text-muted-foreground"
+                              onClick={() => removeLine(line.key)}
+                            >
+                              <Trash2 size={12} />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
               <div className="flex justify-end px-2">
                 <span className="text-sm font-semibold">
