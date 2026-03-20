@@ -1,34 +1,33 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useCustomers,
   useInvoicesByCustomer,
   usePaymentsByCustomer,
 } from "@/hooks/useQueries";
+import { loadCompanySettings } from "@/utils/companySettings";
 import { printPDF } from "@/utils/printPDF";
 import {
   BookOpen,
   CheckCircle,
   Clock,
+  MessageCircle,
   Printer,
   TrendingUp,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
-const fmt = (n: number) => `₹${n.toFixed(2)}`;
+const fmt = (n: number) => `\u20B9${n.toFixed(2)}`;
 const fmtHtml = (n: number) => `&#8377;${n.toFixed(2)}`;
 
 export default function Statements() {
   const { data: customers = [] } = useCustomers();
   const [selectedId, setSelectedId] = useState<string>("");
+  const [searchText, setSearchText] = useState("");
+  const [showDropdown, setShowDropdown] = useState(false);
+  const comboboxRef = useRef<HTMLDivElement>(null);
+
   const customerId = selectedId ? BigInt(selectedId) : null;
 
   const { data: invoices = [], isLoading: invLoading } =
@@ -38,8 +37,36 @@ export default function Statements() {
 
   const loading = invLoading || payLoading;
 
-  const customerName =
-    customers.find((c) => c.id.toString() === selectedId)?.name ?? "";
+  const customer = customers.find((c) => c.id.toString() === selectedId);
+  const customerName = customer?.name ?? "";
+
+  const filteredCustomers = useMemo(() => {
+    if (!searchText.trim()) return customers;
+    return customers.filter((c) =>
+      c.name.toLowerCase().includes(searchText.toLowerCase()),
+    );
+  }, [customers, searchText]);
+
+  const handleSelectCustomer = (c: { id: bigint; name: string }) => {
+    setSelectedId(c.id.toString());
+    setSearchText(c.name);
+    setShowDropdown(false);
+  };
+
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setSearchText(e.target.value);
+    setShowDropdown(true);
+    if (!e.target.value) {
+      setSelectedId("");
+    }
+  };
+
+  const handleBlur = (e: React.FocusEvent) => {
+    // Delay so click on dropdown item fires first
+    if (!comboboxRef.current?.contains(e.relatedTarget as Node)) {
+      setTimeout(() => setShowDropdown(false), 150);
+    }
+  };
 
   const summary = useMemo(() => {
     const totalBilled = invoices.reduce(
@@ -72,7 +99,7 @@ export default function Statements() {
       ...payments.map((p) => ({
         date: p.date,
         type: "payment" as const,
-        description: `Payment${p.note ? ` — ${p.note}` : ""}${
+        description: `Payment${p.note ? ` \u2014 ${p.note}` : ""}${
           p.invoiceId != null ? ` (Invoice #${p.invoiceId})` : ""
         }`,
         debit: 0,
@@ -88,12 +115,16 @@ export default function Statements() {
     });
   }, [invoices, payments]);
 
-  const handlePrintStatement = () => {
+  const buildStatementHtml = () => {
+    const s = loadCompanySettings();
     const now = new Date().toLocaleDateString("en-IN", {
       day: "2-digit",
       month: "long",
       year: "numeric",
     });
+    const gstLine = s.gstNo
+      ? `<p style="margin:2px 0;font-size:12px">GST No: <strong>${s.gstNo}</strong></p>`
+      : "";
 
     const txRows = transactions
       .map(
@@ -108,11 +139,13 @@ export default function Statements() {
       )
       .join("");
 
-    const html = `
+    return `
       <div class="header">
         <div class="brand">
-          <h1>Ganesh Supplier</h1>
-          <p>Vegetable Supply Business</p>
+          <h1>${s.companyName || "Ganesh Supplier"}</h1>
+          ${s.companyAddress ? `<p>${s.companyAddress.replace(/\n/g, "<br/>")}</p>` : ""}
+          ${s.contactNo || s.whatsappNo ? `<p>Contact: ${s.contactNo}${s.whatsappNo ? ` | WhatsApp: ${s.whatsappNo}` : ""}</p>` : ""}
+          ${gstLine}
         </div>
         <div class="doc-title">
           <h2>Customer Statement</h2>
@@ -121,7 +154,10 @@ export default function Statements() {
       </div>
       <div class="meta-section">
         <div class="meta-block">
-          <p><strong>Customer:</strong> ${customerName}</p>
+          <p style="font-weight:700;font-size:13px;margin-bottom:6px;color:#2d6a4f;">Customer Profile</p>
+          <p><strong>Name:</strong> ${customer?.name || ""}</p>
+          ${customer?.phone ? `<p><strong>Phone:</strong> ${customer.phone}</p>` : ""}
+          ${customer?.address ? `<p><strong>Address:</strong> ${customer.address.replace(/\n/g, ", ")}</p>` : ""}
         </div>
       </div>
 
@@ -160,21 +196,55 @@ export default function Statements() {
             <td colspan="2"><strong>Closing Balance</strong></td>
             <td class="right"><strong>${fmtHtml(summary.totalBilled)}</strong></td>
             <td class="right credit"><strong>${fmtHtml(summary.totalPaid)}</strong></td>
-            <td class="right ${summary.balance > 0 ? "balance-due" : "balance-credit"}"><strong>${fmtHtml(Math.abs(summary.balance))}${summary.balance < 0 ? " (Cr)" : ""}</strong></td>
+            <td class="right ${summary.balance > 0 ? "balance-due" : "balance-credit'"}"><strong>${fmtHtml(Math.abs(summary.balance))}${summary.balance < 0 ? " (Cr)" : ""}</strong></td>
           </tr>
         </tbody>
       </table>
 
       <div class="footer">
-        <p>Statement generated on ${now} &mdash; Ganesh Supplier</p>
+        <strong>${s.companyName || "Ganesh Supplier"}</strong>
+        ${s.companyAddress ? ` &mdash; ${s.companyAddress.replace(/\n/g, ", ")}` : ""}
+        ${s.contactNo ? ` &mdash; ${s.contactNo}` : ""}
+        <br/><p style="margin-top:4px;">Statement generated on ${now}</p>
       </div>`;
+  };
 
-    printPDF(html, `Statement - ${customerName}`);
+  const handlePrintStatement = () => {
+    printPDF(buildStatementHtml(), `Statement - ${customerName}`);
+  };
+
+  const handleWhatsAppStatement = () => {
+    if (!customer) return;
+    // First trigger PDF download
+    printPDF(buildStatementHtml(), `Statement - ${customerName}`);
+    // Then open WhatsApp after short delay
+    setTimeout(() => {
+      const phone = customer.phone || "";
+      if (!phone) {
+        return;
+      }
+      let clean = phone.replace(/\D/g, "");
+      if (clean.startsWith("0")) clean = `91${clean.slice(1)}`;
+      if (clean.length === 10) clean = `91${clean}`;
+      const s = loadCompanySettings();
+      const companyName = s.companyName || "Ganesh Supplier";
+      const balanceText =
+        summary.balance > 0
+          ? `Outstanding Balance: \u20B9${summary.balance.toFixed(2)}`
+          : summary.balance < 0
+            ? `Credit Balance: \u20B9${Math.abs(summary.balance).toFixed(2)}`
+            : "Balance: Nil (Fully Paid)";
+      const message = `Dear ${customerName},\n\nPlease find below your account statement from ${companyName}.\n\nTotal Billed: \u20B9${summary.totalBilled.toFixed(2)}\nTotal Paid: \u20B9${summary.totalPaid.toFixed(2)}\n${balanceText}\n\nThe complete statement PDF has been downloaded. Please save and share it as needed.\n\nThank you for your business!`;
+      window.open(
+        `https://wa.me/${clean}?text=${encodeURIComponent(message)}`,
+        "_blank",
+      );
+    }, 800);
   };
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold">Customer Statements</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
@@ -182,31 +252,68 @@ export default function Statements() {
           </p>
         </div>
         {selectedId && !loading && (
-          <Button
-            variant="outline"
-            onClick={handlePrintStatement}
-            className="gap-2"
-            data-ocid="statements.print.button"
-          >
-            <Printer size={15} />
-            Print / Download PDF
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              onClick={handlePrintStatement}
+              className="gap-2"
+              data-ocid="statements.print.button"
+            >
+              <Printer size={15} />
+              Print / Download PDF
+            </Button>
+            {customer?.phone && (
+              <Button
+                variant="outline"
+                onClick={handleWhatsAppStatement}
+                className="gap-2 text-green-600 border-green-200 hover:bg-green-50"
+                data-ocid="statements.whatsapp.button"
+              >
+                <MessageCircle size={15} />
+                Send via WhatsApp
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
-      <div className="max-w-xs">
-        <Select value={selectedId} onValueChange={setSelectedId}>
-          <SelectTrigger data-ocid="statements.customer.select">
-            <SelectValue placeholder="Select a customer" />
-          </SelectTrigger>
-          <SelectContent>
-            {customers.map((c) => (
-              <SelectItem key={c.id.toString()} value={c.id.toString()}>
-                {c.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      {/* Searchable customer combobox */}
+      <div className="max-w-xs relative" ref={comboboxRef}>
+        <input
+          type="text"
+          value={searchText}
+          onChange={handleSearchChange}
+          onFocus={() => setShowDropdown(true)}
+          onBlur={handleBlur}
+          placeholder="Search or select a customer..."
+          className="w-full border rounded-md px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary bg-background"
+          data-ocid="statements.customer.select"
+          autoComplete="off"
+        />
+        {showDropdown && (
+          <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-popover border rounded-md shadow-lg max-h-60 overflow-y-auto">
+            {filteredCustomers.length === 0 ? (
+              <div className="px-3 py-2 text-sm text-muted-foreground">
+                No customers found
+              </div>
+            ) : (
+              filteredCustomers.map((c) => (
+                <button
+                  key={c.id.toString()}
+                  type="button"
+                  onMouseDown={() => handleSelectCustomer(c)}
+                  className={`w-full text-left px-3 py-2 text-sm hover:bg-muted cursor-pointer transition-colors ${
+                    c.id.toString() === selectedId
+                      ? "bg-primary/10 font-medium"
+                      : ""
+                  }`}
+                >
+                  {c.name}
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       {!selectedId ? (
@@ -329,14 +436,14 @@ export default function Statements() {
                         {tx.debit > 0 ? (
                           <span className="text-warning">{fmt(tx.debit)}</span>
                         ) : (
-                          "—"
+                          "\u2014"
                         )}
                       </td>
                       <td className="px-5 py-3 text-right font-medium">
                         {tx.credit > 0 ? (
                           <span className="text-success">{fmt(tx.credit)}</span>
                         ) : (
-                          "—"
+                          "\u2014"
                         )}
                       </td>
                       <td

@@ -10,21 +10,44 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useActor } from "@/hooks/useActor";
 import {
   useAddCustomer,
   useCustomers,
   useDeleteCustomer,
   useUpdateCustomer,
 } from "@/hooks/useQueries";
-import { Pencil, Plus, Trash2, Users } from "lucide-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  Download,
+  FileDown,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  Users,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 type CustomerForm = { name: string; phone: string; address: string };
 
 const empty: CustomerForm = { name: "", phone: "", address: "" };
 
+function downloadCsv(content: string, filename: string) {
+  const blob = new Blob([content], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function Customers() {
+  const { actor } = useActor();
+  const queryClient = useQueryClient();
   const { data: customers = [], isLoading } = useCustomers();
   const addMutation = useAddCustomer();
   const updateMutation = useUpdateCustomer();
@@ -34,6 +57,8 @@ export default function Customers() {
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState<CustomerForm>(empty);
   const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement>(null);
 
   const openAdd = () => {
     setEditing(null);
@@ -76,6 +101,66 @@ export default function Customers() {
     }
   };
 
+  const handleDownloadTemplate = () => {
+    const csv = "Name,Phone,Address\nJohn Doe,9876543210,123 Main Street";
+    downloadCsv(csv, "customer-template.csv");
+    toast.success("Template downloaded");
+  };
+
+  const handleDownloadAll = () => {
+    if (customers.length === 0) {
+      toast.error("No customers to download");
+      return;
+    }
+    const header = "Name,Phone,Address";
+    const rows = customers.map(
+      (c) =>
+        `"${c.name.replace(/"/g, '""')}","${(c.phone || "").replace(/"/g, '""')}","${(c.address || "").replace(/"/g, '""')}"`,
+    );
+    downloadCsv([header, ...rows].join("\n"), "customers-all.csv");
+    toast.success(`Downloaded ${customers.length} customers`);
+  };
+
+  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    if (!actor) {
+      toast.error("Not connected");
+      return;
+    }
+
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const dataLines = lines.slice(1);
+
+    const items: [string, string, string][] = [];
+    for (const line of dataLines) {
+      const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      const name = cols[0] ?? "";
+      const phone = cols[1] ?? "";
+      const address = cols[2] ?? "";
+      if (name) items.push([name, phone, address]);
+    }
+
+    if (items.length === 0) {
+      toast.error("No valid rows found in the CSV");
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      await actor.bulkUpsertCustomers(items);
+      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+      toast.success(`${items.length} customer(s) uploaded successfully`);
+    } catch (err) {
+      console.error(err);
+      toast.error("Upload failed. Please check the CSV format.");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const isSaving = addMutation.isPending || updateMutation.isPending;
 
   return (
@@ -94,6 +179,55 @@ export default function Customers() {
         >
           <Plus size={16} /> Add Customer
         </Button>
+      </div>
+
+      {/* Bulk actions toolbar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-2"
+          onClick={handleDownloadTemplate}
+          data-ocid="customers.template_download_button"
+        >
+          <Download size={15} />
+          Download Template
+        </Button>
+
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-2"
+          onClick={() => csvInputRef.current?.click()}
+          disabled={isUploading}
+          data-ocid="customers.upload_button"
+        >
+          {isUploading ? (
+            <Loader2 size={15} className="animate-spin" />
+          ) : (
+            <Upload size={15} />
+          )}
+          {isUploading ? "Uploading…" : "Upload CSV"}
+        </Button>
+
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-2"
+          onClick={handleDownloadAll}
+          data-ocid="customers.download_all_button"
+        >
+          <FileDown size={15} />
+          Download All
+        </Button>
+
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={handleCsvUpload}
+        />
       </div>
 
       <div className="bg-card rounded-xl shadow-card overflow-hidden">

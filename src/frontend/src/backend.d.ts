@@ -59,9 +59,13 @@ export type Note = string;
 export interface backendInterface {
     addCustomer(name: Name, phone: Phone, address: Address): Promise<EntityId>;
     addProduct(name: Name, unit: Unit, price: Amount): Promise<EntityId>;
+    bulkUpsertCustomers(items: Array<[Name, Phone, Address]>): Promise<void>;
     bulkUpsertProducts(items: Array<[Name, Unit, Amount]>): Promise<void>;
+    clearFinancialData(): Promise<void>;
     createInvoice(customerId: EntityId, date: Date_, items: Array<InvoiceItem>): Promise<EntityId>;
     deleteCustomer(id: EntityId): Promise<void>;
+    deleteInvoice(id: EntityId): Promise<void>;
+    deletePayment(id: EntityId): Promise<void>;
     deleteProduct(id: EntityId): Promise<void>;
     getInvoiceById(id: EntityId): Promise<Invoice | null>;
     getPrice(productId: EntityId, date: Date_): Promise<PriceEntry | null>;
@@ -73,8 +77,10 @@ export interface backendInterface {
     listPrices(): Promise<Array<PriceEntry>>;
     listProducts(): Promise<Array<Product>>;
     recordPayment(customerId: EntityId, invoiceId: EntityId | null, amount: Amount, date: Date_, note: Note): Promise<EntityId>;
+    replaceAllData(newCustomers: Array<Customer>, newProducts: Array<Product>, newPrices: Array<PriceEntry>, newInvoices: Array<Invoice>, newPayments: Array<Payment>, newNextId: bigint): Promise<void>;
     setPrice(productId: EntityId, date: Date_, pricePerUnit: Amount): Promise<EntityId>;
     updateCustomer(id: EntityId, name: Name, phone: Phone, address: Address): Promise<void>;
     updateInvoiceStatus(id: EntityId, status: Status): Promise<void>;
+    updatePayment(id: EntityId, customerId: EntityId, invoiceId: EntityId | null, amount: Amount, date: Date_, note: Note): Promise<void>;
     updateProduct(id: EntityId, name: Name, unit: Unit, price: Amount): Promise<void>;
 }

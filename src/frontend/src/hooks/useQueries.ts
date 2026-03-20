@@ -205,6 +205,15 @@ export function useUpdateInvoiceStatus() {
   });
 }
 
+export function useDeleteInvoice() {
+  const { actor } = useActor();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: bigint) => actor!.deleteInvoice(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
+  });
+}
+
 export function useRecordPayment() {
   const { actor } = useActor();
   const qc = useQueryClient();
@@ -226,6 +235,57 @@ export function useRecordPayment() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["payments"] });
       qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
+}
+
+export function useUpdatePayment() {
+  const { actor } = useActor();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: {
+      id: bigint;
+      customerId: bigint;
+      invoiceId: bigint | null;
+      amount: number;
+      date: string;
+      note: string;
+    }) =>
+      actor!.updatePayment(
+        vars.id,
+        vars.customerId,
+        vars.invoiceId,
+        vars.amount,
+        vars.date,
+        vars.note,
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["payments"] });
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
+}
+
+export function useDeletePayment() {
+  const { actor } = useActor();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: bigint) => actor!.deletePayment(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["payments"] });
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
+}
+
+export function useClearFinancialData() {
+  const { actor } = useActor();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => actor!.clearFinancialData(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+      qc.invalidateQueries({ queryKey: ["payments"] });
     },
   });
 }

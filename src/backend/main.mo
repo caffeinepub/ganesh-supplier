@@ -1,11 +1,13 @@
-import Map "mo:core/Map";
-import Float "mo:core/Float";
-import Int "mo:core/Int";
-import Order "mo:core/Order";
-import Array "mo:core/Array";
-import Runtime "mo:core/Runtime";
 import Iter "mo:core/Iter";
+import Array "mo:core/Array";
 import List "mo:core/List";
+import Map "mo:core/Map";
+import Text "mo:core/Text";
+import Runtime "mo:core/Runtime";
+import Int "mo:core/Int";
+
+import Order "mo:core/Order";
+
 
 actor {
   type Amount = Float;
@@ -84,7 +86,7 @@ actor {
     };
   };
 
-  // ---- Stable backup for non-product data ----
+  // ---- Stable storage (persists across upgrades AND restarts) ----
   stable var stableCustomers : [(EntityId, Customer)] = [];
   stable var stablePrices : [(EntityId, PriceEntry)] = [];
   stable var stableInvoices : [(EntityId, Invoice)] = [];
@@ -92,10 +94,8 @@ actor {
   stable var stableNextId : Nat = 1;
 
   // ---- Legacy stable vars (kept with OLD type for upgrade compatibility) ----
-  // IMPORTANT: stableProducts and products must keep OldProduct type so the
-  // Motoko upgrade checker does not reject the deployment.
   stable var stableProducts : [(EntityId, OldProduct)] = [];
-  let products = Map.empty<EntityId, OldProduct>(); // legacy Map, read-only after migration
+  let products = Map.empty<EntityId, OldProduct>();
 
   // ---- New stable vars for Product with price ----
   stable var stableProductsV2 : [(EntityId, Product)] = [];
@@ -109,7 +109,7 @@ actor {
 
   var nextId = stableNextId;
 
-  // ---- Restore on startup ----
+  // ---- Restore on startup (runs after every upgrade or restart) ----
   do {
     for ((k, v) in stableCustomers.vals()) { customers.add(k, v) };
     for ((k, v) in stablePrices.vals()) { prices.add(k, v) };
@@ -117,18 +117,14 @@ actor {
     for ((k, v) in stablePayments.vals()) { payments.add(k, v) };
     nextId := stableNextId;
 
-    // Restore new products if already migrated
     for ((k, v) in stableProductsV2.vals()) { productsV2.add(k, v) };
 
-    // If no V2 data yet, migrate from legacy sources (add price = 0.0)
     if (productsV2.size() == 0) {
-      // Prefer stableProducts backup (set in previous preupgrade)
       if (stableProducts.size() > 0) {
         for ((k, v) in stableProducts.vals()) {
           productsV2.add(k, { id = v.id; name = v.name; unit = v.unit; price = 0.0 });
         };
       } else {
-        // Fall back to the legacy stable Map
         for ((k, v) in products.entries().toArray().vals()) {
           productsV2.add(k, { id = v.id; name = v.name; unit = v.unit; price = 0.0 });
         };
@@ -136,26 +132,21 @@ actor {
     };
   };
 
+  // ---- Save all in-memory data to stable vars before upgrade ----
   system func preupgrade() {
     stableCustomers := customers.entries().toArray();
     stablePrices := prices.entries().toArray();
     stableInvoices := invoices.entries().toArray();
     stablePayments := payments.entries().toArray();
     stableNextId := nextId;
-    // Save new products
     stableProductsV2 := productsV2.entries().toArray();
-    // Clear legacy
     stableProducts := [];
   };
 
-  system func postupgrade() {
-    stableCustomers := [];
-    stablePrices := [];
-    stableInvoices := [];
-    stablePayments := [];
-    stableProductsV2 := [];
-    stableProducts := [];
-  };
+  // NOTE: We intentionally do NOT clear stable vars in postupgrade.
+  // Stable vars must remain populated so data survives canister restarts
+  // (stop/start cycles) in addition to upgrades.
+  system func postupgrade() {};
 
   func generateId() : EntityId {
     let id = nextId;
@@ -207,7 +198,6 @@ actor {
     productsV2.values().toArray();
   };
 
-  // Bulk upsert products by name (override existing, no duplicates)
   public shared ({ caller }) func bulkUpsertProducts(items : [(Name, Unit, Amount)]) : async () {
     for ((name, unit, price) in items.vals()) {
       let existing = productsV2.values().find(func(p) { p.name == name });
@@ -216,6 +206,19 @@ actor {
         case (null) {
           let id = generateId();
           productsV2.add(id, { id; name; unit; price });
+        };
+      };
+    };
+  };
+
+  public shared ({ caller }) func bulkUpsertCustomers(items : [(Name, Phone, Address)]) : async () {
+    for ((name, phone, address) in items.vals()) {
+      let existing = customers.values().find(func(c) { c.name == name });
+      switch (existing) {
+        case (?c) { customers.add(c.id, { id = c.id; name; phone; address }) };
+        case (null) {
+          let id = generateId();
+          customers.add(id, { id; name; phone; address });
         };
       };
     };
@@ -250,6 +253,10 @@ actor {
     };
   };
 
+  public shared ({ caller }) func deleteInvoice(id : EntityId) : async () {
+    invoices.remove(id);
+  };
+
   public query ({ caller }) func listInvoices() : async [Invoice] {
     invoices.values().toArray();
   };
@@ -269,11 +276,62 @@ actor {
     id;
   };
 
+  public shared ({ caller }) func updatePayment(id : EntityId, customerId : EntityId, invoiceId : ?EntityId, amount : Amount, date : Date, note : Note) : async () {
+    switch (payments.containsKey(id)) {
+      case (true) { payments.add(id, { id; customerId; invoiceId; amount; date; note }) };
+      case (false) { Runtime.trap("Payment not found") };
+    };
+  };
+
+  public shared ({ caller }) func deletePayment(id : EntityId) : async () {
+    payments.remove(id);
+  };
+
   public query ({ caller }) func listPaymentsByCustomer(customerId : EntityId) : async [Payment] {
     payments.values().toArray().filter(func(pmt) { pmt.customerId == customerId });
   };
 
   public query ({ caller }) func listAllPayments() : async [Payment] {
     payments.values().toArray();
+  };
+
+  // ---- Clear Financial Data (invoices + payments only) ----
+  public shared ({ caller }) func clearFinancialData() : async () {
+    invoices.clear();
+    payments.clear();
+  };
+
+  // ---- Full Data Replace for Backup/Restore ----
+  public shared ({ caller }) func replaceAllData(
+    newCustomers : [Customer],
+    newProducts : [Product],
+    newPrices : [PriceEntry],
+    newInvoices : [Invoice],
+    newPayments : [Payment],
+    newNextId : Nat,
+  ) : async () {
+    customers.clear();
+    productsV2.clear();
+    prices.clear();
+    invoices.clear();
+    payments.clear();
+
+    for (customer in newCustomers.values()) {
+      customers.add(customer.id, customer);
+    };
+    for (product in newProducts.values()) {
+      productsV2.add(product.id, product);
+    };
+    for (price in newPrices.values()) {
+      prices.add(price.id, price);
+    };
+    for (invoice in newInvoices.values()) {
+      invoices.add(invoice.id, invoice);
+    };
+    for (payment in newPayments.values()) {
+      payments.add(payment.id, payment);
+    };
+
+    nextId := newNextId;
   };
 };
